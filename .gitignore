@@ -1,0 +1,51 @@
+# --- Data and derivatives -------------------------------------------------
+# Raw recordings and BIDSified outputs live in the repo dir but should never
+# be committed. Track the pipeline that produces them, not the data.
+sourcedata/
+bids/
+derivatives/
+*.zip
+
+# Loose data files in case anything ends up at the repo root
+*.xdf
+*.bk2
+*.eeg
+*.vhdr
+*.vmrk
+*.fif
+*.nii
+*.nii.gz
+*.edf
+*.bdf
+
+# --- Python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.python-version
+
+# --- uv -------------------------------------------------------------------
+# Keep uv.lock tracked for reproducible installs.
+!uv.lock
+
+# --- Editors / OS ---------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# --- Notebook scratch -----------------------------------------------------
+.ipynb_checkpoints/

@@ -1,0 +1,6 @@
+numpy
+pandas
+mne>=1.5
+mne-bids>=0.14
+pybv>=0.7.5
+pyxdf>=1.16

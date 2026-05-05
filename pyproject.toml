@@ -1,0 +1,56 @@
+[project]
+name = "mario-imt"
+version = "0.1.0"
+description = "BIDSification and analysis pipeline for the IMT Mario EEG dataset"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+authors = [
+    { name = "IMT Atlantique" },
+]
+
+# Light defaults: just what bidsify needs. Heavier tools live in optional
+# extras so you can install them only when you need them.
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "mne>=1.5",
+    "mne-bids>=0.14",
+    "pybv>=0.7.5",
+    "pyxdf>=1.16",
+]
+
+[project.optional-dependencies]
+annotations = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+]
+replays = [
+    "stable-retro>=0.9",
+    "joblib",
+    "tqdm",
+    "tqdm-joblib",
+    "moviepy",
+    "opencv-python",
+    "Pillow",
+    "scikit-video",
+    "videogames_utils",
+]
+all = [
+    "mario-imt[annotations,replays]",
+]
+
+# ----------------------------------------------------------------------------
+# uv: this is an application (scripts under code/), not a distributable
+# package, so disable building.
+# ----------------------------------------------------------------------------
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+videogames_utils = { git = "https://github.com/courtois-neuromod/videogames_utils.git" }
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "ipython",
+]
