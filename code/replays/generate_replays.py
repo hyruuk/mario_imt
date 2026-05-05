@@ -537,7 +537,11 @@ def _collect_all_bk2_files(data_path, subjects=None, sessions=None):
     bk2_list = []
     for root, _, files in sorted(os.walk(data_path)):
         for file in files:
-            if "events.tsv" in file and "annotated" not in file:
+            if (
+                "events.tsv" in file
+                and "annotated" not in file
+                and not file.startswith(".")
+            ):
                 # Check if this file matches subject filter
                 if subjects is not None:
                     if not any(sub in root for sub in subjects):

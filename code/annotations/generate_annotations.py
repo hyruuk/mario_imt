@@ -29,6 +29,104 @@ import numpy as np
 import json
 
 
+# ---------------------------------------------------------------------------
+# Scene mastersheet (bundled, ported from cneuromod/mario.scenes)
+# ---------------------------------------------------------------------------
+SCENES_CSV = op.join(op.dirname(op.abspath(__file__)), "data",
+                     "scenes_mastersheet.csv")
+
+_SCENES_CACHE = None
+
+
+def load_scenes_dict(path=SCENES_CSV):
+    """Return {scene_id: {start, end, level_layout}} from the bundled CSV."""
+    global _SCENES_CACHE
+    if _SCENES_CACHE is not None:
+        return _SCENES_CACHE
+    df = pd.read_csv(path)
+    out = {}
+    for _, row in df.iterrows():
+        try:
+            sid = (
+                f"w{int(row['World'])}l{int(row['Level'])}"
+                f"s{int(row['Scene'])}"
+            )
+            out[sid] = {
+                "start": int(row["Entry point"]),
+                "end": int(row["Exit point"]),
+                "level_layout": int(row["Layout"]),
+            }
+        except (ValueError, KeyError):
+            continue
+    _SCENES_CACHE = out
+    return out
+
+
+def generate_scene_events(repvars, FS=60):
+    """Detect scene traversals using the bundled mastersheet.
+
+    Same logic as mario.scenes.create_clips.cut_scene_clips: a scene starts
+    when the player crosses the entry x-position going right while the level
+    layout matches, and ends when they cross the exit boundary or die.
+    """
+    scenes = load_scenes_dict()
+    level_str = repvars.get("level")
+    if not isinstance(level_str, str):
+        return pd.DataFrame()
+    relevant = {
+        sid: meta for sid, meta in scenes.items()
+        if sid.startswith(f"{level_str}s")
+    }
+    if not relevant:
+        return pd.DataFrame()
+
+    pos_hi = repvars["player_x_posHi"]
+    pos_lo = repvars["player_x_posLo"]
+    layout = repvars["level_layout"]
+    lives = repvars["lives"]
+    x_pos = [hi * 256 + lo for hi, lo in zip(pos_hi, pos_lo)]
+    n = len(x_pos)
+
+    rows = []
+    for sid, meta in relevant.items():
+        start_b = meta["start"]
+        end_b = meta["end"]
+        layout_b = meta["level_layout"]
+        in_scene = False
+        entry_idx = None
+        for i in range(1, n):
+            x_curr, x_prev = x_pos[i], x_pos[i - 1]
+            if not in_scene:
+                if (
+                    x_curr >= start_b
+                    and x_prev < start_b
+                    and x_curr < end_b
+                    and layout[i] == layout_b
+                ):
+                    in_scene = True
+                    entry_idx = i
+            else:
+                exited = x_curr >= end_b and x_prev < end_b
+                died = lives[i] - lives[i - 1] < 0
+                if exited or died:
+                    rows.append({
+                        "onset": round(entry_idx / FS, 3),
+                        "duration": round((i - entry_idx) / FS, 3),
+                        "trial_type": f"Scene/{sid}",
+                        "level": level_str,
+                    })
+                    in_scene = False
+                    entry_idx = None
+        if in_scene and entry_idx is not None:
+            rows.append({
+                "onset": round(entry_idx / FS, 3),
+                "duration": round((n - 1 - entry_idx) / FS, 3),
+                "trial_type": f"Scene/{sid}",
+                "level": level_str,
+            })
+    return pd.DataFrame(rows)
+
+
 def create_runevents(runvars, run_id, events_dataframe, FS=60):
     """Create a BIDS compatible events dataframe from game variables and start/duration info of repetitions
 
@@ -91,25 +189,36 @@ def create_runevents(runvars, run_id, events_dataframe, FS=60):
                 temp_df["onset"] = temp_df["onset"] + repvars["rep_onset"]
                 all_df.append(temp_df)
 
+            # Scene traversals (from bundled mario.scenes mastersheet)
+            temp_df = generate_scene_events(repvars, FS=FS)
+            if not temp_df.empty:
+                temp_df["onset"] = temp_df["onset"] + repvars["rep_onset"]
+                all_df.append(temp_df)
+
     try:
         events_df = pd.concat(all_df).sort_values(by="onset").reset_index(drop=True)
-        
+
+        # Drop frame_start / frame_stop -- not needed in the annotated output.
+        events_df = events_df.drop(
+            columns=[c for c in ("frame_start", "frame_stop") if c in events_df.columns]
+        )
+
         # Round onset and duration to 3 decimal places
         events_df['onset'] = events_df['onset'].round(3)
         events_df['duration'] = events_df['duration'].round(3)
-        
-        # Ensure integer types for frame columns and rep_index
-        for col in ['frame_start', 'frame_stop', 'rep_index']:
-            if col in events_df.columns:
-                events_df[col] = events_df[col].astype('Int64')  # nullable integer
-        
-        # Reorder columns: trial_type, level, onset, duration, frame_start, frame_stop, phase, rep_index, stim_file
+
+        # Ensure integer type for rep_index
+        if 'rep_index' in events_df.columns:
+            events_df['rep_index'] = events_df['rep_index'].astype('Int64')
+
+        # Reorder columns: BIDS-required first, then everything else
         cols = events_df.columns.tolist()
-        priority_cols = ['trial_type', 'level', 'onset', 'duration', 'frame_start', 'frame_stop', 'phase', 'rep_index', 'stim_file']
-        priority_cols = [c for c in priority_cols if c in cols]  # only include existing columns
+        priority_cols = ['onset', 'duration', 'trial_type', 'level',
+                         'phase', 'rep_index', 'stim_file']
+        priority_cols = [c for c in priority_cols if c in cols]
         other_cols = [c for c in cols if c not in priority_cols]
         events_df = events_df[priority_cols + other_cols]
-        
+
     except ValueError:
         print("No bk2 files available for this run. Returning empty df.")
         events_df = pd.DataFrame()
@@ -580,7 +689,11 @@ def main(args):
                     continue
 
             for file in files:
-                if "events.tsv" in file and not "annotated" in file:
+                if (
+                    "events.tsv" in file
+                    and not "annotated" in file
+                    and not file.startswith(".")
+                ):
                     run_events_file = op.join(root, file)
                     run_id = file.split("_")[3]
                     if OUTPUT_PATH is not None:
@@ -603,17 +716,22 @@ def main(args):
                         )
                     if not op.isfile(events_annotated_fname):
                         print(f"Processing : {file}")
-                        events_dataframe = pd.read_table(run_events_file)
+                        full_events = pd.read_table(run_events_file)
                         # Drop any unnamed leading index columns from older files
-                        events_dataframe = events_dataframe.loc[
-                            :, ~events_dataframe.columns.str.match(r"^Unnamed")
+                        full_events = full_events.loc[
+                            :, ~full_events.columns.str.match(r"^Unnamed")
                         ]
-                        events_dataframe = events_dataframe[
-                            events_dataframe["trial_type"] == "gym-retro_game"
-                        ]  # select only repetition events
-                        events_dataframe = events_dataframe[
-                            ["trial_type", "onset", "level", "stim_file"]
-                        ].reset_index(drop=True)  # select only relevant columns
+                        # Pass-through rows kept verbatim in the annotated file
+                        # (everything except the per-frame ticks).
+                        passthrough_mask = full_events["trial_type"].isin(
+                            ["gym-retro_game", "fixation_cross"]
+                        )
+                        passthrough_df = full_events.loc[passthrough_mask].copy()
+
+                        # Per-rep loop only iterates the gym-retro_game rows
+                        events_dataframe = full_events[
+                            full_events["trial_type"] == "gym-retro_game"
+                        ][["trial_type", "onset", "level", "stim_file"]].reset_index(drop=True)
                         bk2_files = events_dataframe["stim_file"].values.tolist()
                         runvars = []
                         for bk2_idx, bk2_file in enumerate(bk2_files):
@@ -681,7 +799,21 @@ def main(args):
                             runvars, run_id, events_dataframe, FS=FS
                         )
 
-                        events_df.to_csv(events_annotated_fname, sep="\t", index=False)
+                        # Add the fixation_cross rows from events.tsv (the
+                        # gym-retro_game ones are already inside events_df via
+                        # events_dataframe).
+                        fixation_df = passthrough_df[
+                            passthrough_df["trial_type"] == "fixation_cross"
+                        ][["onset", "duration", "trial_type"]].copy()
+                        if not fixation_df.empty:
+                            events_df = pd.concat([events_df, fixation_df],
+                                                  ignore_index=True, sort=False)
+                            events_df = events_df.sort_values(
+                                "onset", kind="mergesort"
+                            ).reset_index(drop=True)
+
+                        events_df.to_csv(events_annotated_fname, sep="\t",
+                                         index=False, na_rep="n/a")
                         print(f"Saved annotated events to: {events_annotated_fname}")
 
 
